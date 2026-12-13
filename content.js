@@ -1,244 +1,53 @@
-(function () {
-  "use strict";
-
-  const GRID_W = 16;
-  const GRID_H = 24;
+(() => {
+  const IMG_SELECTOR = "tu dien";
+  const INPUT_SELECTOR = 'tu dien';
+  const STORAGE_KEY = "tu dien";
   const CHAR_COUNT = 4;
-  const GRAY_THRESHOLD = 155;
-  const MATCH_THRESHOLD = 0.24;
-  const STORAGE_KEY = "<DIEN_STORAGE_KEY_CUA_BAN>";
-  const LOG_PREFIX = "<DIEN_LOG_PREFIX_CUA_BAN>";
+  const NORM_W = 16;
+  const NORM_H = 24;
+  const MIN_CHAR_SCORE = 0.60;
+  const MIN_AVG_SCORE = 0.66;
+  const LOG_PREFIX = " tu dien";
 
-  function loadStoredTemplates() {
+  function getStoredTemplates() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
+      const parsed = JSON.parse(raw || "[]");
       return Array.isArray(parsed) ? parsed : [];
-    } catch (err) {
-      console.warn(LOG_PREFIX, "Khong doc duoc custom templates tu localStorage:", err);
+    } catch {
       return [];
     }
   }
 
-  function saveStoredTemplates(templates) {
+  function saveStoredTemplates(list) {
     try {
-      const normalized = Array.isArray(templates) ? templates : [];
-      const seen = new Set();
-      const deduped = [];
-
-      for (const item of normalized) {
-        if (!item || typeof item.char !== "string" || !item.char.trim() || !Array.isArray(item.grid)) {
-          continue;
-        }
-        const ch = item.char.trim();
-        const sig = `${ch}|${item.grid.join(",")}`;
-        if (seen.has(sig)) continue;
-        seen.add(sig);
-        deduped.push({ char: ch, grid: item.grid });
-      }
-
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(deduped));
-    } catch (err) {
-      console.warn(LOG_PREFIX, "Khong luu duoc custom templates vao localStorage:", err);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+    } catch (e) {
+      console.warn(LOG_PREFIX, "Không thể lưu localStorage:", e);
     }
   }
 
   function getAllTemplates() {
-    const base = Array.isArray(window.CAPTCHA_TEMPLATES) ? window.CAPTCHA_TEMPLATES : [];
-    const custom = loadStoredTemplates();
-    return [...base, ...custom];
-  }
-
-  function computeMaskSignature(mask, width, height) {
-    let hash = 2166136261;
-    const len = width * height;
-    for (let i = 0; i < len; i++) {
-      hash ^= mask[i] ? 1 : 0;
-      hash = Math.imul(hash, 16777619);
+    const base = Array.isArray(window.CBT_TTHC_TEMPLATES) ? window.CBT_TTHC_TEMPLATES : [];
+    const custom = getStoredTemplates();
+    const seen = new Set();
+    const merged = [];
+    for (const item of [...base, ...custom]) {
+      const vec = item?.grid || item?.vec;
+      if (!item || !item.char || !Array.isArray(vec)) continue;
+      const ch = String(item.char).trim();
+      if (!/^[A-Za-z0-9]$/.test(ch)) continue;
+      const sig = `${ch}|${vec.join(",")}`;
+      if (seen.has(sig)) continue;
+      seen.add(sig);
+      merged.push({ char: ch, grid: vec });
     }
-    return (hash >>> 0).toString(16);
-  }
-
-  function imageToMask(img) {
-    const w = img.naturalWidth || img.width;
-    const h = img.naturalHeight || img.height;
-    if (!w || !h) return null;
-
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return null;
-
-    ctx.drawImage(img, 0, 0, w, h);
-    const imageData = ctx.getImageData(0, 0, w, h);
-    const data = imageData.data;
-    const mask = new Uint8Array(w * h);
-
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const idx = (y * w + x) * 4;
-        const r = data[idx];
-        const g = data[idx + 1];
-        const b = data[idx + 2];
-        const a = data[idx + 3];
-        if (a < 30) {
-          mask[y * w + x] = 0;
-          continue;
-        }
-        const gray = 0.299 * r + 0.587 * g + 0.114 * b;
-        mask[y * w + x] = gray < GRAY_THRESHOLD ? 1 : 0;
-      }
-    }
-
-    return { mask, w, h };
-  }
-
-  function findBoundingBox(mask, w, h, x0, x1) {
-    let minX = x1;
-    let maxX = x0;
-    let minY = h;
-    let maxY = -1;
-
-    for (let y = 0; y < h; y++) {
-      const rowOffset = y * w;
-      for (let x = x0; x <= x1; x++) {
-        if (mask[rowOffset + x]) {
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
-        }
-      }
-    }
-
-    if (maxY < minY || maxX < minX) {
-      return { x0, y0: 0, x1, y1: h - 1 };
-    }
-    return { x0: minX, y0: minY, x1: maxX, y1: maxY };
-  }
-
-  function extractCharGrid(mask, w, h, x0, x1) {
-    const box = findBoundingBox(mask, w, h, x0, x1);
-    const bw = Math.max(1, box.x1 - box.x0 + 1);
-    const bh = Math.max(1, box.y1 - box.y0 + 1);
-    const grid = new Array(GRID_W * GRID_H).fill(0);
-
-    for (let gy = 0; gy < GRID_H; gy++) {
-      const sy0 = box.y0 + Math.floor((gy * bh) / GRID_H);
-      const sy1 = Math.max(sy0, box.y0 + Math.floor(((gy + 1) * bh) / GRID_H) - 1);
-
-      for (let gx = 0; gx < GRID_W; gx++) {
-        const sx0 = box.x0 + Math.floor((gx * bw) / GRID_W);
-        const sx1 = Math.max(sx0, box.x0 + Math.floor(((gx + 1) * bw) / GRID_W) - 1);
-
-        let onCount = 0;
-        let totalCount = 0;
-
-        for (let y = sy0; y <= sy1 && y < h; y++) {
-          const rowOffset = y * w;
-          for (let x = sx0; x <= sx1 && x < w; x++) {
-            totalCount++;
-            if (mask[rowOffset + x]) onCount++;
-          }
-        }
-
-        grid[gy * GRID_W + gx] = totalCount > 0 && onCount / totalCount >= 0.35 ? 1 : 0;
-      }
-    }
-
-    return grid;
-  }
-
-  function segmentCharacters(mask, w, h) {
-    const colCounts = new Int32Array(w);
-    for (let x = 0; x < w; x++) {
-      let count = 0;
-      for (let y = 0; y < h; y++) {
-        if (mask[y * w + x]) count++;
-      }
-      colCounts[x] = count;
-    }
-
-    const segments = [];
-    let inSeg = false;
-    let start = 0;
-
-    for (let x = 0; x < w; x++) {
-      const active = colCounts[x] > 0;
-      if (active && !inSeg) {
-        inSeg = true;
-        start = x;
-      } else if (!active && inSeg) {
-        inSeg = false;
-        if (x - start >= 2) {
-          segments.push([start, x - 1]);
-        }
-      }
-    }
-    if (inSeg && w - start >= 2) {
-      segments.push([start, w - 1]);
-    }
-
-    if (segments.length === CHAR_COUNT) {
-      return segments.map(([x0, x1]) => extractCharGrid(mask, w, h, x0, x1));
-    }
-
-    let firstX = 0;
-    while (firstX < w && colCounts[firstX] === 0) firstX++;
-    let lastX = w - 1;
-    while (lastX > firstX && colCounts[lastX] === 0) lastX--;
-
-    const span = Math.max(CHAR_COUNT, lastX - firstX + 1);
-    const step = span / CHAR_COUNT;
-    const grids = [];
-
-    for (let i = 0; i < CHAR_COUNT; i++) {
-      const x0 = Math.floor(firstX + i * step);
-      const x1 = Math.max(x0, Math.floor(firstX + (i + 1) * step) - 1);
-      grids.push(extractCharGrid(mask, w, h, x0, x1));
-    }
-
-    return grids;
-  }
-
-  function computeDiffScore(gridA, gridB) {
-    if (!Array.isArray(gridB) || gridB.length !== GRID_W * GRID_H) return 1;
-    let diff = 0;
-    for (let i = 0; i < GRID_W * GRID_H; i++) {
-      if ((gridA[i] ? 1 : 0) !== (gridB[i] ? 1 : 0)) {
-        diff++;
-      }
-    }
-    return diff / (GRID_W * GRID_H);
-  }
-
-  function matchCharacter(grid, templates) {
-    if (!templates.length) return { char: "?", score: 1 };
-
-    let bestChar = "?";
-    let bestScore = Infinity;
-
-    for (const tpl of templates) {
-      if (!tpl || !tpl.char || !Array.isArray(tpl.grid)) continue;
-      const score = computeDiffScore(grid, tpl.grid);
-      if (score < bestScore) {
-        bestScore = score;
-        bestChar = tpl.char;
-      }
-    }
-
-    return {
-      char: bestScore <= MATCH_THRESHOLD ? bestChar : "?",
-      score: bestScore
-    };
+    return merged;
   }
 
   function setInputValue(input, value) {
-    const prototype = Object.getPrototypeOf(input);
-    const descriptor = Object.getOwnPropertyDescriptor(prototype, "value");
-    if (descriptor && typeof descriptor.set === "function") {
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+    if (descriptor && descriptor.set) {
       descriptor.set.call(input, value);
     } else {
       input.value = value;
@@ -247,110 +56,251 @@
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  function findCaptchaPair() {
-    const input = document.querySelector("<DIEN_SELECTOR_INPUT_CUA_BAN>");
-    if (!input) return null;
-
-    const container = input.closest("form, .form-group, .row, div") || document.body;
-    const img =
-      container.querySelector("<DIEN_SELECTOR_IMG_CUA_BAN>") ||
-      document.querySelector("<DIEN_SELECTOR_IMG_CUA_BAN>");
-    if (!img) return null;
-
-    return { input, img };
+  function showStatusNote(input, text, color = "#5b6670") {
+    let note = input.parentElement?.querySelector("[data-cbt-note]");
+    if (!note) {
+      note = document.createElement("div");
+      note.setAttribute("data-cbt-note", "");
+      note.style.cssText = "font:11px Arial;margin-top:4px;";
+      input.insertAdjacentElement("afterend", note);
+    }
+    note.style.color = color;
+    note.textContent = text;
   }
 
-  const lastGridsByInput = new WeakMap();
-  let busy = false;
+  function extractBinaryMask(img) {
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    if (!w || !h) return null;
 
-  async function processCaptchaIfNeeded() {
-    if (busy) return;
-    const pair = findCaptchaPair();
-    if (!pair) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
 
-    const { input, img } = pair;
-    if (!img.complete || !(img.naturalWidth || img.width)) return;
+    const { data } = ctx.getImageData(0, 0, w, h);
+    const mask = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      const r = data[i * 4];
+      const g = data[i * 4 + 1];
+      const b = data[i * 4 + 2];
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      mask[i] = lum < 135 ? 1 : 0;
+    }
+    return { w, h, mask };
+  }
 
-    const maskData = imageToMask(img);
-    if (!maskData) return;
+  function computeMaskSignature({ w, h, mask }) {
+    let hash = 2166136261;
+    for (let i = 0; i < mask.length; i++) {
+      hash ^= mask[i];
+      hash = Math.imul(hash, 16777619);
+    }
+    return `${w}x${h}:${hash >>> 0}`;
+  }
 
-    const sig = computeMaskSignature(maskData.mask, maskData.w, maskData.h);
-    const imgKey = `${img.currentSrc || img.src}#${maskData.w}x${maskData.h}#${sig}`;
-    if (input.getAttribute("data-captcha-key") === imgKey) return;
+  function extractCharGrids(binary) {
+    if (!binary) return null;
+    const { w, h, mask } = binary;
 
-    busy = true;
-    try {
-      const grids = segmentCharacters(maskData.mask, maskData.w, maskData.h);
-      lastGridsByInput.set(input, grids);
+    const colSums = new Array(w).fill(0);
+    for (let x = 0; x < w; x++) {
+      let sum = 0;
+      for (let y = 0; y < h; y++) sum += mask[y * w + x];
+      colSums[x] = sum > 1 ? sum : 0;
+    }
 
-      const templates = getAllTemplates();
-      const results = grids.map((g) => matchCharacter(g, templates));
-      const text = results.map((r) => r.char).join("");
-      const scores = results.map((r) => r.score.toFixed(3)).join(", ");
+    const segments = [];
+    let inSeg = false;
+    let start = 0;
+    for (let x = 0; x < w; x++) {
+      if (colSums[x] > 0 && !inSeg) {
+        inSeg = true;
+        start = x;
+      } else if (colSums[x] === 0 && inSeg) {
+        inSeg = false;
+        if (x - start >= 2) segments.push([start, x - 1]);
+      }
+    }
+    if (inSeg && w - start >= 2) segments.push([start, w - 1]);
 
-      input.setAttribute("data-captcha-key", imgKey);
-      setInputValue(input, text);
-      console.log(LOG_PREFIX, `Nhan dien: "${text}" | scores: [${scores}] | tong mau: ${templates.length}`);
-    } finally {
-      busy = false;
+    while (segments.length > CHAR_COUNT) {
+      let minIdx = 0;
+      let minWidth = Infinity;
+      for (let i = 0; i < segments.length; i++) {
+        const width = segments[i][1] - segments[i][0] + 1;
+        if (width < minWidth) {
+          minWidth = width;
+          minIdx = i;
+        }
+      }
+      segments.splice(minIdx, 1);
+    }
+
+    while (segments.length < CHAR_COUNT && segments.length > 0) {
+      let maxIdx = 0;
+      let maxWidth = 0;
+      for (let i = 0; i < segments.length; i++) {
+        const width = segments[i][1] - segments[i][0] + 1;
+        if (width > maxWidth) {
+          maxWidth = width;
+          maxIdx = i;
+        }
+      }
+      const [s, e] = segments[maxIdx];
+      if (e - s < 4) break;
+      const mid = Math.floor((s + e) / 2);
+      segments.splice(maxIdx, 1, [s, mid], [mid + 1, e]);
+    }
+
+    if (segments.length !== CHAR_COUNT) return null;
+
+    return segments.map(([x0, x1]) => {
+      let y0 = h, y1 = -1;
+      for (let y = 0; y < h; y++) {
+        for (let x = x0; x <= x1; x++) {
+          if (mask[y * w + x]) {
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+          }
+        }
+      }
+      if (y1 < y0) return new Array(NORM_W * NORM_H).fill(0);
+
+      const cw = x1 - x0 + 1;
+      const ch = y1 - y0 + 1;
+      const grid = new Array(NORM_W * NORM_H).fill(0);
+      for (let ny = 0; ny < NORM_H; ny++) {
+        const sy = y0 + Math.min(ch - 1, Math.floor((ny * ch) / NORM_H));
+        for (let nx = 0; nx < NORM_W; nx++) {
+          const sx = x0 + Math.min(cw - 1, Math.floor((nx * cw) / NORM_W));
+          grid[ny * NORM_W + nx] = mask[sy * w + sx];
+        }
+      }
+      return grid;
+    });
+  }
+
+  function matchChar(grid, templates) {
+    let bestChar = "?";
+    let bestScore = -1;
+    for (const tpl of templates) {
+      if (!tpl.grid || tpl.grid.length !== grid.length) continue;
+      let inter = 0, union = 0;
+      for (let i = 0; i < grid.length; i++) {
+        const a = grid[i], b = tpl.grid[i];
+        if (a && b) inter++;
+        if (a || b) union++;
+      }
+      const score = union > 0 ? inter / union : 0;
+      if (score > bestScore) {
+        bestScore = score;
+        bestChar = tpl.char;
+      }
+    }
+    return { char: bestChar, score: bestScore };
+  }
+
+  let latestGrids = null;
+
+  function learnFromInput(input) {
+    const val = String(input.value || "").replace(/[^A-Za-z0-9]/g, "").trim();
+    if (val.length !== CHAR_COUNT || !latestGrids || latestGrids.length !== CHAR_COUNT) return;
+
+    const stored = getStoredTemplates();
+    let added = 0;
+    for (let i = 0; i < CHAR_COUNT; i++) {
+      const ch = val[i];
+      const grid = latestGrids[i];
+      const sig = `${ch}|${grid.join(",")}`;
+      const exists = stored.some((t) => `${t.char}|${t.grid.join(",")}` === sig);
+      if (!exists) {
+        stored.push({ char: ch, grid });
+        added++;
+      }
+    }
+    if (added > 0) {
+      saveStoredTemplates(stored);
+      showStatusNote(input, `✓ Đã học thêm ${added} mẫu mới (tổng mẫu tự học: ${stored.length})`, "#198754");
     }
   }
 
-  function bindLearnOnEnter() {
-    document.addEventListener(
-      "keydown",
-      (e) => {
-        if (e.key !== "Enter") return;
-        const target = e.target;
-        if (!target || !(target instanceof HTMLInputElement)) return;
-
-        const pair = findCaptchaPair();
-        if (!pair || pair.input !== target) return;
-
-        const answer = target.value.trim();
-        const grids = lastGridsByInput.get(target);
-
-        if (answer.length === CHAR_COUNT && Array.isArray(grids) && grids.length === CHAR_COUNT) {
-          e.preventDefault();
-          e.stopPropagation();
-
-          const currentCustom = loadStoredTemplates();
-          const newItems = grids.map((grid, idx) => ({
-            char: answer[idx],
-            grid
-          }));
-          const updated = [...currentCustom, ...newItems];
-          saveStoredTemplates(updated);
-
-          target.removeAttribute("data-captcha-key");
-          console.log(LOG_PREFIX, `Da luu ${CHAR_COUNT} mau moi cho "${answer}". Tong mau tu hoc: ${updated.length}`);
-          processCaptchaIfNeeded();
-        }
-      },
-      true
-    );
-  }
-
-  function init() {
-    bindLearnOnEnter();
-    processCaptchaIfNeeded();
-
-    const observer = new MutationObserver(() => {
-      processCaptchaIfNeeded();
+  function bindLearnEvents(input) {
+    if (input.hasAttribute("data-cbt-bound")) return;
+    input.setAttribute("data-cbt-bound", "1");
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        learnFromInput(input);
+      }
     });
-    observer.observe(document.documentElement || document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["src"]
+    input.addEventListener("blur", () => {
+      learnFromInput(input);
     });
-
-    setInterval(processCaptchaIfNeeded, 800);
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
-    init();
+  function processCaptcha() {
+    const img = document.querySelector(IMG_SELECTOR);
+    const input = document.querySelector(INPUT_SELECTOR);
+    if (!img || !input) return;
+
+    bindLearnEvents(input);
+
+    if (!img.complete || (img.naturalWidth === 0 && img.width === 0)) return;
+
+    const binary = extractBinaryMask(img);
+    if (!binary) return;
+
+    const sig = computeMaskSignature(binary);
+    if (input.getAttribute("data-captcha-sig") === sig) return;
+    input.setAttribute("data-captcha-sig", sig);
+
+    const grids = extractCharGrids(binary);
+    latestGrids = grids;
+    if (!grids) {
+      showStatusNote(input, "⚠ Không tách được 4 ký tự từ ảnh Captcha", "#b45309");
+      return;
+    }
+
+    const templates = getAllTemplates();
+    if (templates.length === 0) {
+      showStatusNote(input, "ℹ Chưa có mẫu ký tự — gõ mã vào ô rồi bấm Enter để tự học");
+      return;
+    }
+
+    const results = grids.map((g) => matchChar(g, templates));
+    const minScore = Math.min(...results.map((r) => r.score));
+    const avgScore = results.reduce((acc, r) => acc + r.score, 0) / results.length;
+    const predicted = results.map((r) => r.char).join("");
+
+    if (minScore >= MIN_CHAR_SCORE && avgScore >= MIN_AVG_SCORE) {
+      setInputValue(input, predicted);
+      showStatusNote(input, `✓ Đã tự điền: ${predicted} (độ khớp ${(minScore * 100).toFixed(0)}%)`, "#198754");
+    } else {
+      showStatusNote(input, `ℹ Dự đoán: ${predicted} (khớp thấp ${(minScore * 100).toFixed(0)}%) — sửa lại và bấm Enter để dạy thêm`);
+    }
   }
+
+  let debounceTimer = null;
+  const scheduleProcess = () => {
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(processCaptcha, 150);
+  };
+
+  new MutationObserver(scheduleProcess).observe(document.body || document.documentElement, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["src"]
+  });
+
+  document.addEventListener("load", (e) => {
+    if (e.target && e.target.matches && e.target.matches(IMG_SELECTOR)) {
+      scheduleProcess();
+    }
+  }, true);
+
+  processCaptcha();
 })();
