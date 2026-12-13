@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "CBT TTHC Auto Captcha",
+  "version": "1.1.0",
+  "description": "Tu dong doc va dien ma captcha 4 ky tu cho trang CBT TTHC",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://cbt.tthc.hochiminhcity.gov.vn/*",
+        "http://cbt.tthc.hochiminhcity.gov.vn/*"
+      ],
+      "js": [
+        "templates.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
