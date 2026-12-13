@@ -6,8 +6,7 @@
   "content_scripts": [
     {
       "matches": [
-        "https://dichvucongcbt.gdt.gov.vn/cbt-web/traCuuTTHC/*",
-        "https://dichvucongcbt.gdt.gov.vn/cbt-web/tracuu-phananh-tthc/*"
+        "link cua mik"
       ],
       "js": ["templates.js", "content.js"],
       "run_at": "document_idle"
