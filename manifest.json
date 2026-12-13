@@ -1,17 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "Auto Captcha Helper",
-  "version": "1.1.0",
-  "description": "Tu dong doc va dien ma captcha 4 ky tu",
+  "name": "CBT TTHC Captcha Helper",
+  "version": "1.0",
+  "description": "Tự động đọc và điền mã Captcha cho trang tra cứu TTHC",
   "content_scripts": [
     {
       "matches": [
-        "<DIEN_URL_TRANG_WEB_CUA_BAN>"
+        "https://dichvucongcbt.gdt.gov.vn/cbt-web/traCuuTTHC/*",
+        "https://dichvucongcbt.gdt.gov.vn/cbt-web/tracuu-phananh-tthc/*"
       ],
-      "js": [
-        "templates.js",
-        "content.js"
-      ],
+      "js": ["templates.js", "content.js"],
       "run_at": "document_idle"
     }
   ]
