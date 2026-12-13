@@ -1,0 +1,1 @@
+window.CAPTCHA_TEMPLATES = window.CAPTCHA_TEMPLATES || [];
