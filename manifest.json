@@ -1,8 +1,8 @@
 {
-  "manifest_version": 3,
-  "name": "CBT TTHC Captcha Helper",
+  "manifest_version": ,
+  "name": "",
   "version": "1.0",
-  "description": "Tự động đọc và điền mã Captcha cho trang tra cứu TTHC",
+  "description": "Tự động đọc và điền mã Captcha cho trang ",
   "content_scripts": [
     {
       "matches": [
