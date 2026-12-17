@@ -1,0 +1,69 @@
+(async () => {
+  function mergeOne(storageKey, globalVarName, upperOnly) {
+    let raw = [];
+    try {
+      raw = JSON.parse(localStorage.getItem(storageKey) || "[]");
+    } catch {
+      raw = [];
+    }
+    if (!Array.isArray(raw)) raw = [];
+
+    const validRegex = upperOnly ? /^[A-Z0-9]$/ : /^[A-Za-z0-9]$/;
+    const normalize = (c) => {
+      const s = String(c || "").trim();
+      return upperOnly ? s.toUpperCase() : s;
+    };
+
+    const learned = [];
+    for (const x of raw) {
+      const ch = normalize(x?.char);
+      const vec = x?.grid || x?.vec;
+      if (!x || !validRegex.test(ch) || !Array.isArray(vec)) continue;
+      learned.push({ char: ch, vec });
+    }
+
+    const baseList = Array.isArray(window[globalVarName]) ? window[globalVarName] : [];
+    const seen = new Set();
+    const out = [];
+
+    for (const item of [...baseList, ...learned]) {
+      const ch = normalize(item?.char);
+      const vec = item?.vec || item?.grid;
+      if (!item || !validRegex.test(ch) || !Array.isArray(vec)) continue;
+      const sig = ${ch}|${vec.join(",")};
+      if (seen.has(sig)) continue;
+      seen.add(sig);
+      out.push({ char: ch, vec });
+    }
+    return out;
+  }
+
+  const legacyList = mergeOne("cbt_tthc_templates_v1", "CBT_TTHC_TEMPLATES", false);
+  const antdList = mergeOne("cbt_tthc_antd_templates_v1", "CBT_TTHC_ANTD_CAPTCHA_TEMPLATES", true);
+
+  const output =
+    window.CBT_TTHC_TEMPLATES = ${JSON.stringify(legacyList)};\n +
+    window.CBT_TTHC_ANTD_CAPTCHA_TEMPLATES = ${JSON.stringify(antdList)};\n;
+
+  let copied = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(output);
+      copied = true;
+    }
+  } catch {
+    copied = false;
+  }
+
+  if (!copied && typeof copy === "function") {
+    copy(output);
+    copied = true;
+  }
+
+  if (copied) {
+    console.log([OK] Đã copy vào clipboard | Cũ: ${legacyList.length} mẫu | Mới (ANTD): ${antdList.length} mẫu);
+  } else {
+    console.log(output);
+    console.warn("[WARN] Không tự copy được vào clipboard, hãy copy thủ công nội dung ở trên.");
+  }
+})();
